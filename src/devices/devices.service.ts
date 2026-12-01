@@ -44,9 +44,25 @@ export class DevicesService {
       .exec();
     if (!device) return null;
     const { customPlaylists = [], ...safeDevice } = device as any;
+    // The portal lists external playlists (on the device) and sources (customer subscriptions on this MAC).
+    const normalized = this.normalizeMacAddress((device as any).macAddress || macAddress);
+    const customers = await this.customerModel
+      .find({ 'subscriptions.macAddress': { $regex: regex } })
+      .select('subscriptions.macAddress')
+      .lean()
+      .exec();
+    const sourceCount = (customers as any[]).reduce(
+      (total, customer) => total + (customer.subscriptions || []).filter(
+        (sub: any) => this.normalizeMacAddress(sub.macAddress || '') === normalized,
+      ).length,
+      0,
+    );
+    const externalPlaylistCount = Array.isArray(customPlaylists) ? customPlaylists.length : 0;
     return {
       ...safeDevice,
-      playlistCount: Array.isArray(customPlaylists) ? customPlaylists.length : 0,
+      playlistCount: externalPlaylistCount + sourceCount,
+      externalPlaylistCount,
+      sourceCount,
     };
   }
 
