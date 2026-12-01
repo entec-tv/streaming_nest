@@ -4,6 +4,7 @@ import { Model } from 'mongoose';
 import { Customer, CustomerDocument, CustomerStatus } from '../schemas/customer.schema';
 import { CreateCustomerDto, AddDeviceToCustomerDto } from './create-customer.dto';
 import * as bcrypt from 'bcrypt';
+import { PIN_PATTERN, PIN_MESSAGE } from '../common/pin';
 
 @Injectable()
 export class CustomersService {
@@ -54,7 +55,7 @@ export class CustomersService {
     const subscriptions = await Promise.all((dto.subscriptions || []).map(async (subscription: any) => {
       const { playlistPin, playlistPinHash: _ignoredHash, ...safe } = subscription;
       if (playlistPin !== undefined && playlistPin !== null && playlistPin !== '') {
-        if (!/^\d{4,8}$/.test(String(playlistPin))) throw new BadRequestException('يجب أن يتكون PIN من 4 إلى 8 أرقام');
+        if (!PIN_PATTERN.test(String(playlistPin))) throw new BadRequestException(PIN_MESSAGE);
         safe.playlistPinHash = await bcrypt.hash(String(playlistPin), 10);
       }
       return safe;
@@ -76,7 +77,7 @@ export class CustomersService {
         const old = safe._id ? previous.find((item) => item._id.toString() === String(safe._id)) : null;
         if (playlistPin !== undefined) {
           if (playlistPin === null || playlistPin === '') return safe;
-          if (!/^\d{4,8}$/.test(String(playlistPin))) throw new BadRequestException('يجب أن يتكون PIN من 4 إلى 8 أرقام');
+          if (!PIN_PATTERN.test(String(playlistPin))) throw new BadRequestException(PIN_MESSAGE);
           safe.playlistPinHash = await bcrypt.hash(String(playlistPin), 10);
         } else if (old?.playlistPinHash) {
           safe.playlistPinHash = old.playlistPinHash;

@@ -1,4 +1,4 @@
-import { Controller, Post, Body, Get, Query, Param, UseGuards } from '@nestjs/common';
+import { Controller, Post, Body, Get, Query, Param, UseGuards, Header } from '@nestjs/common';
 import { PortalService } from './portal.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -10,11 +10,19 @@ export class PortalController {
   constructor(private readonly portalService: PortalService) {}
 
   @Post('login')
+  @Header('Cache-Control', 'no-store')
   login(@Body() body: { macAddress: string; deviceKey: string }) {
     return this.portalService.login(body.macAddress, body.deviceKey);
   }
 
+  @Post('playlists/read')
+  @Header('Cache-Control', 'no-store')
+  readPlaylists(@Body() body: { macAddress: string; deviceKey: string }) {
+    return this.portalService.getPlaylists(body.macAddress, body.deviceKey);
+  }
+
   @Get('playlists')
+  @Header('Cache-Control', 'no-store')
   getPlaylists(
     @Query('macAddress') macAddress: string,
     @Query('deviceKey') deviceKey: string,

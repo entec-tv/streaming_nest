@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException, ConflictException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException, BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Device, DeviceDocument, DeviceStatus } from '../schemas/device.schema';
@@ -98,6 +99,9 @@ export class DevicesService {
   }
 
   async register(macAddress: string, deviceKey: string): Promise<Device> {
+    if (typeof deviceKey !== 'string' || !/^[A-Za-z0-9_-]{4,128}$/.test(deviceKey)) {
+      throw new BadRequestException('بيانات الجهاز غير صحيحة');
+    }
     const normalized = this.normalizeMacAddress(macAddress);
     if (!/^[A-F0-9]{12}$/.test(normalized)) {
       throw new BadRequestException('صيغة الماك أدرس غير صحيحة');
@@ -110,7 +114,8 @@ export class DevicesService {
       if (device.status === DeviceStatus.REVOKED) {
         throw new ForbiddenException('تم إيقاف هذا الجهاز من الإدارة');
       }
-      device.deviceKey = deviceKey;
+      // Registration is idempotent authentication, never an unauthenticated key reset.
+      this.assertDeviceKey(device.deviceKey, deviceKey);
       device.lastActive = new Date();
       if (!device.trialStartsAt) {
         device.trialStartsAt = (device as any).createdAt || new Date();
@@ -131,7 +136,24 @@ export class DevicesService {
       trialStartsAt: now,
       trialEndsAt,
     });
-    return newDevice.save();
+    try {
+      return await newDevice.save();
+    } catch (error) {
+      // Two first-run requests may race the unique MAC index. Do not upsert a new key.
+      if ((error as { code?: number }).code !== 11000) throw error;
+      device = await this.findByMac(withColons);
+      if (!device) throw error;
+      if (device.status === DeviceStatus.REVOKED) throw new ForbiddenException('تم إيقاف هذا الجهاز من الإدارة');
+      this.assertDeviceKey(device.deviceKey, deviceKey);
+      return device;
+    }
+  }
+
+  private assertDeviceKey(expected: string, supplied: string): void {
+    const digest = (value: string) => createHash('sha256').update(value).digest();
+    if (typeof expected !== 'string' || !timingSafeEqual(digest(expected), digest(supplied))) {
+      throw new UnauthorizedException('بيانات الجهاز غير صحيحة');
+    }
   }
 
   async getTrialInfo(macAddress: string) {

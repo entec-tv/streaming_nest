@@ -1,4 +1,6 @@
-import { Controller, Post, Body, Sse, Query, Param, UseGuards } from '@nestjs/common';
+import { Controller, Post, Body, Sse, Param, UseGuards, Req, Header } from '@nestjs/common';
+import { takeUntil, timer } from 'rxjs';
+import { DeviceEventsGuard } from './device-events.guard';
 import { ClientService } from './client.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -10,6 +12,7 @@ export class ClientController {
   constructor(private readonly clientService: ClientService) {}
 
   @Post('auth')
+  @Header('Cache-Control', 'no-store')
   auth(@Body() body: { macAddress: string; deviceKey: string; clientTime?: string }) {
     return this.clientService.auth(body.macAddress, body.deviceKey, body.clientTime);
   }
@@ -29,9 +32,19 @@ export class ClientController {
     return this.clientService.getStatus(body.macAddress, body.deviceKey);
   }
 
+  @Post('events/session')
+  @Header('Cache-Control', 'no-store')
+  createEventsSession(@Body() body: { macAddress: string; deviceKey: string }) {
+    return this.clientService.createDeviceEventsSession(body.macAddress, body.deviceKey);
+  }
+
+  // The legacy address also requires authorization; a MAC address is not a credential.
   @Sse('events')
-  sse(@Query('macAddress') macAddress: string) {
-    return this.clientService.getDeviceSse(macAddress);
+  @UseGuards(DeviceEventsGuard)
+  sse(@Req() request: { deviceEvents: { mac: string; expiresAt: number } }) {
+    return this.clientService.getDeviceSse(request.deviceEvents.mac).pipe(
+      takeUntil(timer(Math.max(0, request.deviceEvents.expiresAt - new Date().getTime()))),
+    );
   }
 
   @Post('devices/:macAddress/refresh')

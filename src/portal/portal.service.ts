@@ -3,6 +3,7 @@ import { DevicesService } from '../devices/devices.service';
 import { CustomersService } from '../customers/customers.service';
 import { HostsService } from '../hosts/hosts.service';
 import * as bcrypt from 'bcrypt';
+import { PIN_PATTERN, PIN_MESSAGE } from '../common/pin';
 import { NotFoundException, BadRequestException } from '@nestjs/common';
 
 @Injectable()
@@ -94,6 +95,14 @@ export class PortalService {
     return {
       device: {
         macAddress: device.macAddress,
+        status: device.status,
+        trialEndsAt: (() => {
+          const end = device.trialEndsAt
+            || (device.trialStartsAt || (device as any).createdAt
+              ? new Date(new Date(device.trialStartsAt || (device as any).createdAt).getTime() + 7 * 24 * 60 * 60 * 1000)
+              : null);
+          return end ? new Date(end).toISOString() : null;
+        })(),
         customPlaylists: this.publicPlaylists(device.customPlaylists),
       },
       customerName: customerName,
@@ -157,7 +166,7 @@ export class PortalService {
     if (subscription.playlistPinHash && (!currentPin || !(await bcrypt.compare(currentPin, subscription.playlistPinHash)))) {
       throw new UnauthorizedException('رمز PIN الحالي غير صحيح');
     }
-    if (pin !== null && !/^\d{4,8}$/.test(String(pin))) throw new BadRequestException('يجب أن يتكون PIN من 4 إلى 8 أرقام');
+    if (pin !== null && !PIN_PATTERN.test(String(pin))) throw new BadRequestException(PIN_MESSAGE);
     const updated = (customer.subscriptions as any[]).map((item) => item._id.toString() === subId && (item.macAddress || '').toUpperCase().replace(/[^A-F0-9]/g, '') === normalizedMac
       ? { ...item.toObject(), playlistPin: pin }
       : item);
@@ -318,7 +327,7 @@ export class PortalService {
     if (playlist.pinHash && (!currentPin || !(await bcrypt.compare(currentPin, playlist.pinHash)))) {
       throw new UnauthorizedException('رمز PIN الحالي غير صحيح');
     }
-    if (pin !== null && (!/^\d{4,8}$/.test(pin))) throw new BadRequestException('يجب أن يتكون PIN من 4 إلى 8 أرقام');
+    if (pin !== null && !PIN_PATTERN.test(String(pin))) throw new BadRequestException(PIN_MESSAGE);
     playlist.pinHash = pin ? await bcrypt.hash(pin, 10) : undefined;
     await device.save();
     return { success: true, isLocked: Boolean(pin) };

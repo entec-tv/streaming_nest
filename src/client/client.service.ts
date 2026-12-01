@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { timingSafeEqual } from 'node:crypto';
 import { CustomersService } from '../customers/customers.service';
 import { CustomerStatus } from '../schemas/customer.schema';
 import { Host } from '../schemas/host.schema';
@@ -30,6 +31,7 @@ export class ClientService {
   private readonly deviceEvents = new Map<string, { subject: Subject<{ data: any }>; listeners: number }>();
   private readonly playlistAccessCache = new Map<string, PlaylistAccessCheck>();
   private readonly playlistAccessRequests = new Map<string, Promise<PlaylistAccessCheck>>();
+  private readonly invalidatedPlaylistAccessRequests = new WeakSet<Promise<PlaylistAccessCheck>>();
 
   private async getMatchingSubscriptions(macAddress: string, deviceKey?: string) {
     const customer = await this.customersService.findByMac(macAddress);
@@ -165,10 +167,14 @@ export class ClientService {
     this.playlistAccessRequests.set(cacheKey, request);
     try {
       const result = await request;
-      this.cachePlaylistCheck(cacheKey, result);
+      if (!this.invalidatedPlaylistAccessRequests.has(request)) {
+        this.cachePlaylistCheck(cacheKey, result);
+      }
       return this.effectivePlaylistCheck(result, nowMs);
     } finally {
-      this.playlistAccessRequests.delete(cacheKey);
+      if (this.playlistAccessRequests.get(cacheKey) === request) {
+        this.playlistAccessRequests.delete(cacheKey);
+      }
     }
   }
 
@@ -241,6 +247,19 @@ export class ClientService {
     };
   }
 
+  async createDeviceEventsSession(macAddress: string, deviceKey: string) {
+    const mac = String(macAddress || '').toUpperCase().replace(/[^A-F0-9]/g, '');
+    if (!/^[A-F0-9]{12}$/.test(mac) || typeof deviceKey !== 'string' || !/^\d{4,10}$/.test(deviceKey)) throw new UnauthorizedException('Invalid device credentials.');
+    const device = await this.devicesService.findByMac(mac);
+    const expected = Buffer.from(String(device?.deviceKey || ''));
+    const supplied = Buffer.from(deviceKey);
+    if (!device || expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) throw new UnauthorizedException('Invalid device credentials.');
+    return {
+      token: this.jwtService.sign({ mac, purpose: 'device-events' }, { audience: 'entec-device-events', expiresIn: '5m', algorithm: 'HS256' }),
+      expiresIn: 300,
+    };
+  }
+
   getDeviceSse(macAddress: string) {
     const normalizedMac = macAddress.toUpperCase().replace(/[^A-F0-9]/g, '');
     return new Observable<{ data: any }>((subscriber) => {
@@ -265,6 +284,20 @@ export class ClientService {
 
   triggerDeviceRefresh(macAddress: string) {
     const normalizedMac = macAddress.toUpperCase().replace(/[^A-F0-9]/g, '');
+    const cacheKeyPrefix = `${normalizedMac}:`;
+
+    for (const cacheKey of this.playlistAccessCache.keys()) {
+      if (cacheKey.startsWith(cacheKeyPrefix)) {
+        this.playlistAccessCache.delete(cacheKey);
+      }
+    }
+    for (const [cacheKey, request] of this.playlistAccessRequests) {
+      if (cacheKey.startsWith(cacheKeyPrefix)) {
+        this.invalidatedPlaylistAccessRequests.add(request);
+        this.playlistAccessRequests.delete(cacheKey);
+      }
+    }
+
     const entry = this.deviceEvents.get(normalizedMac);
     if (entry) {
       entry.subject.next({ data: { type: 'REFRESH' } });

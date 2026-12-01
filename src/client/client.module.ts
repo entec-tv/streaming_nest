@@ -5,6 +5,7 @@ import { CustomersModule } from '../customers/customers.module';
 import { DevicesModule } from '../devices/devices.module';
 import { HostsModule } from '../hosts/hosts.module';
 import { AuthModule } from '../auth/auth.module';
+import { DeviceEventsGuard } from './device-events.guard';
 
 @Module({
   imports: [
@@ -13,7 +14,7 @@ import { AuthModule } from '../auth/auth.module';
     HostsModule,
     AuthModule,
   ],
-  providers: [ClientService],
+  providers: [ClientService, DeviceEventsGuard],
   controllers: [ClientController],
 })
 export class ClientModule {}
