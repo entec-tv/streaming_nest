@@ -50,6 +50,10 @@ export class Device {
 
   @Prop({ type: Date })
   trialEndsAt: Date;
+
+  /** Set when an admin activates the app on this device for life; null otherwise. */
+  @Prop({ type: Date, default: null })
+  lifetimeActivatedAt?: Date | null;
 }
 
 export const DeviceSchema = SchemaFactory.createForClass(Device);

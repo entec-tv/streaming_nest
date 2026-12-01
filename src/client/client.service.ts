@@ -216,7 +216,8 @@ export class ClientService {
     const activeSubscriptions = appActiveSubscriptions.filter((_, index) => playlistChecks[index].isActive);
     const hasActiveLicense = activeSubscriptions.length > 0;
     const trialAccessAllowed = matchingSubscriptions.length === 0 && trial.isTrialActive;
-    const isAppActive = hasActiveLicense || trialAccessAllowed;
+    const lifetimeAccess = Boolean((trial as any).isLifetime);
+    const isAppActive = hasActiveLicense || trialAccessAllowed || lifetimeAccess;
     const appExpiryValues = activeSubscriptions
       .map((subscription: any) => subscription.appExpiry ? new Date(subscription.appExpiry).toISOString() : null)
       .filter((value): value is string => Boolean(value));
@@ -239,7 +240,7 @@ export class ClientService {
       matchingSubscriptions,
       activeSubscriptions,
       hasActiveLicense,
-      appExpiry: appExpiryValues.length ? appExpiryValues.sort().at(-1)! : null,
+      appExpiry: lifetimeAccess ? null : appExpiryValues.length ? appExpiryValues.sort().at(-1)! : null,
       playlistExpiry: playlistExpiryValues.length ? playlistExpiryValues.sort().at(-1)! : null,
       isAppActive,
       isAppLocked: !isAppActive,

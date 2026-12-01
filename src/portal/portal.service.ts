@@ -98,6 +98,7 @@ export class PortalService {
       device: {
         macAddress: device.macAddress,
         status: device.status,
+        lifetime: Boolean(device.lifetimeActivatedAt),
         trialEndsAt: (() => {
           const end = device.trialEndsAt
             || (device.trialStartsAt || (device as any).createdAt
@@ -231,6 +232,7 @@ export class PortalService {
    * 7-day trial ends (never lifetime).
    */
   private initialActivation(customer: any, device: any): { appActive: boolean; appExpiry: Date | null } {
+    if (device.lifetimeActivatedAt) return { appActive: true, appExpiry: null };
     const normalizedMac = String(device.macAddress || '').toUpperCase().replace(/[^A-F0-9]/g, '');
     const existing = ((customer?.subscriptions || []) as any[]).filter(
       (s) => String(s.macAddress || '').toUpperCase().replace(/[^A-F0-9]/g, '') === normalizedMac && s.appActive !== false,

@@ -15,7 +15,7 @@ export class DevicesService {
   async findAll(): Promise<any[]> {
     const devices = await this.deviceModel
       .find()
-      .select('macAddress status revokedAt revokeReason lastActive trialStartsAt trialEndsAt createdAt customPlaylists')
+      .select('macAddress status revokedAt revokeReason lastActive trialStartsAt trialEndsAt lifetimeActivatedAt createdAt customPlaylists')
       .sort({ lastActive: -1 })
       .lean()
       .exec();
@@ -37,7 +37,7 @@ export class DevicesService {
     if (!regex) return null;
     const device = await this.deviceModel
       .findOne({ macAddress: { $regex: regex } })
-      .select('macAddress deviceKey status revokedAt revokeReason lastActive trialStartsAt trialEndsAt createdAt customPlaylists')
+      .select('macAddress deviceKey status revokedAt revokeReason lastActive trialStartsAt trialEndsAt lifetimeActivatedAt createdAt customPlaylists')
       .lean()
       .exec();
     if (!device) return null;
@@ -169,6 +169,7 @@ export class DevicesService {
         trialEndsAt: new Date(trialEndsAt).toISOString(),
         isTrialActive: false,
         isRevoked: true,
+        isLifetime: false,
         daysRemaining: 0,
         hoursRemaining: 0,
       };
@@ -183,6 +184,7 @@ export class DevicesService {
         trialEndsAt: trialEndsAt.toISOString(),
         isTrialActive: true,
         isRevoked: false,
+        isLifetime: false,
         daysRemaining: 7,
         hoursRemaining: 168,
       };
@@ -208,6 +210,7 @@ export class DevicesService {
       trialEndsAt: trialEndsAt.toISOString(),
       isTrialActive,
       isRevoked: false,
+      isLifetime: Boolean(device.lifetimeActivatedAt),
       daysRemaining,
       hoursRemaining,
     };
@@ -285,6 +288,28 @@ export class DevicesService {
       status: device.status,
       removedSubscriptions: cleanup.modifiedCount,
     };
+  }
+
+  /**
+   * Activates the app on this device for life: flags the device and sets every subscription
+   * attached to this MAC to appActive=true with no expiry.
+   */
+  async activateLifetime(macAddress: string) {
+    const regex = this.macAddressRegex(macAddress);
+    if (!regex) throw new BadRequestException('صيغة الماك أدرس غير صحيحة');
+    const device = await this.deviceModel.findOne({ macAddress: { $regex: regex } }).exec();
+    if (!device) throw new NotFoundException('الجهاز غير موجود');
+    if (device.status === DeviceStatus.REVOKED) {
+      throw new BadRequestException('لا يمكن تفعيل جهاز مسحوب الصلاحية. أعد تفعيل سجله أولاً');
+    }
+    device.lifetimeActivatedAt = device.lifetimeActivatedAt || new Date();
+    await device.save();
+    await this.customerModel.updateMany(
+      { 'subscriptions.macAddress': { $regex: regex } },
+      { $set: { 'subscriptions.$[sub].appActive': true, 'subscriptions.$[sub].appExpiry': null } },
+      { arrayFilters: [{ 'sub.macAddress': { $regex: regex } }] },
+    ).exec();
+    return { success: true, macAddress: device.macAddress, lifetimeActivatedAt: device.lifetimeActivatedAt };
   }
 
   async restore(macAddress: string) {

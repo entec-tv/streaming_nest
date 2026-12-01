@@ -32,6 +32,12 @@ export class DevicesController {
     return this.devicesService.revoke(macAddress, body?.deviceKey);
   }
 
+  @Put(':macAddress/lifetime')
+  @Roles(AdminRole.ADMIN, AdminRole.OWNER)
+  activateLifetime(@Param('macAddress') macAddress: string) {
+    return this.devicesService.activateLifetime(macAddress);
+  }
+
   @Put(':macAddress/restore')
   @Roles(AdminRole.ADMIN, AdminRole.OWNER)
   restoreDevice(@Param('macAddress') macAddress: string) {
