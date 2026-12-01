@@ -4,6 +4,8 @@ import { CustomersService } from '../customers/customers.service';
 import { HostsService } from '../hosts/hosts.service';
 import * as bcrypt from 'bcrypt';
 import { PIN_PATTERN, PIN_MESSAGE } from '../common/pin';
+
+const TRIAL_DAYS = 7;
 import { NotFoundException, BadRequestException } from '@nestjs/common';
 
 @Injectable()
@@ -199,7 +201,17 @@ export class PortalService {
       }
     }
 
-    const { playlistPin: _ignoredPin, playlistPinHash: _ignoredPinHash, ...safeData } = data || {};
+    // Activation fields (appActive/appExpiry/status) are admin-only; never accept them from the portal.
+    const {
+      playlistPin: _ignoredPin,
+      playlistPinHash: _ignoredPinHash,
+      appActive: _ignoredAppActive,
+      appExpiry: _ignoredAppExpiry,
+      status: _ignoredStatus,
+      macAddress: _ignoredMac,
+      deviceKey: _ignoredDeviceKey,
+      ...safeData
+    } = data || {};
 
     // Update the subscription; PIN changes are managed only through admin controls.
     const updatedSubs = customer.subscriptions.map(s => {
@@ -211,6 +223,28 @@ export class PortalService {
 
     await this.customersService.update(customer._id.toString(), { subscriptions: updatedSubs as any });
     return { success: true };
+  }
+
+  /**
+   * Activation for a subscription the user adds from the portal. A device that the admin already
+   * activated keeps that activation; otherwise the new subscription only lasts until the device's
+   * 7-day trial ends (never lifetime).
+   */
+  private initialActivation(customer: any, device: any): { appActive: boolean; appExpiry: Date | null } {
+    const normalizedMac = String(device.macAddress || '').toUpperCase().replace(/[^A-F0-9]/g, '');
+    const existing = ((customer?.subscriptions || []) as any[]).filter(
+      (s) => String(s.macAddress || '').toUpperCase().replace(/[^A-F0-9]/g, '') === normalizedMac && s.appActive !== false,
+    );
+    if (existing.length > 0) {
+      if (existing.some((s) => !s.appExpiry)) return { appActive: true, appExpiry: null };
+      const latest = existing.map((s) => new Date(s.appExpiry)).sort((a, b) => b.getTime() - a.getTime())[0];
+      return { appActive: true, appExpiry: latest };
+    }
+    const start = device.trialStartsAt || device.createdAt || new Date();
+    const trialEnd = device.trialEndsAt
+      ? new Date(device.trialEndsAt)
+      : new Date(new Date(start).getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
+    return { appActive: true, appExpiry: trialEnd };
   }
 
   async addSubscription(macAddress: string, deviceKey: string, data: any) {
@@ -258,8 +292,7 @@ export class PortalService {
       password: data.password,
       host: hostValue,
       ...(data.playlistPin ? { playlistPin: data.playlistPin } : {}),
-      appActive: true,
-      appExpiry: null,
+      ...this.initialActivation(customer, device),
     };
 
     if (!customer) {
@@ -291,6 +324,8 @@ export class PortalService {
         hostName: hName,
         hostUrl: hUrl,
         isLocked: Boolean(data.playlistPin),
+        appActive: newSub.appActive,
+        appExpiry: newSub.appExpiry,
       }
     };
   }
