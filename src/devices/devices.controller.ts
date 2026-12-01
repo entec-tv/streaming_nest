@@ -1,4 +1,4 @@
-import { Controller, Get, Body, Param, Put, Delete, UseGuards, Query } from '@nestjs/common';
+import { Controller, Get, Body, Param, Put, Delete, UseGuards, Query, Req } from '@nestjs/common';
 import { DevicesService } from './devices.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -30,6 +30,12 @@ export class DevicesController {
   @Roles(AdminRole.ADMIN, AdminRole.OWNER)
   revokeDevice(@Param('macAddress') macAddress: string, @Body() body: { deviceKey?: string }) {
     return this.devicesService.revoke(macAddress, body?.deviceKey);
+  }
+
+  @Put(':macAddress/activation')
+  @Roles(AdminRole.ADMIN, AdminRole.OWNER)
+  addActivation(@Param('macAddress') macAddress: string, @Body() body: { months: number }, @Req() request: any) {
+    return this.devicesService.addActivation(macAddress, Number(body?.months), String(request.user?.username || ''));
   }
 
   @Put(':macAddress/lifetime')

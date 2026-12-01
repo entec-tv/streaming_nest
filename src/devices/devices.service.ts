@@ -5,6 +5,8 @@ import { Model } from 'mongoose';
 import { Device, DeviceDocument, DeviceStatus } from '../schemas/device.schema';
 import { Customer, CustomerDocument } from '../schemas/customer.schema';
 
+export const ACTIVATION_MONTHS = [1, 3, 6, 9, 12, 24];
+
 @Injectable()
 export class DevicesService {
   constructor(
@@ -15,7 +17,7 @@ export class DevicesService {
   async findAll(): Promise<any[]> {
     const devices = await this.deviceModel
       .find()
-      .select('macAddress status revokedAt revokeReason lastActive trialStartsAt trialEndsAt lifetimeActivatedAt createdAt customPlaylists')
+      .select('macAddress status revokedAt revokeReason lastActive trialStartsAt trialEndsAt lifetimeActivatedAt activatedUntil activatedBy activatedAt createdAt customPlaylists')
       .sort({ lastActive: -1 })
       .lean()
       .exec();
@@ -37,7 +39,7 @@ export class DevicesService {
     if (!regex) return null;
     const device = await this.deviceModel
       .findOne({ macAddress: { $regex: regex } })
-      .select('macAddress deviceKey status revokedAt revokeReason lastActive trialStartsAt trialEndsAt lifetimeActivatedAt createdAt customPlaylists')
+      .select('macAddress deviceKey status revokedAt revokeReason lastActive trialStartsAt trialEndsAt lifetimeActivatedAt activatedUntil activatedBy activatedAt createdAt customPlaylists')
       .lean()
       .exec();
     if (!device) return null;
@@ -170,6 +172,7 @@ export class DevicesService {
         isTrialActive: false,
         isRevoked: true,
         isLifetime: false,
+        activatedUntil: null,
         daysRemaining: 0,
         hoursRemaining: 0,
       };
@@ -185,6 +188,7 @@ export class DevicesService {
         isTrialActive: true,
         isRevoked: false,
         isLifetime: false,
+        activatedUntil: null,
         daysRemaining: 7,
         hoursRemaining: 168,
       };
@@ -211,6 +215,7 @@ export class DevicesService {
       isTrialActive,
       isRevoked: false,
       isLifetime: Boolean(device.lifetimeActivatedAt),
+      activatedUntil: device.activatedUntil ? new Date(device.activatedUntil).toISOString() : null,
       daysRemaining,
       hoursRemaining,
     };
@@ -310,6 +315,50 @@ export class DevicesService {
       { arrayFilters: [{ 'sub.macAddress': { $regex: regex } }] },
     ).exec();
     return { success: true, macAddress: device.macAddress, lifetimeActivatedAt: device.lifetimeActivatedAt };
+  }
+
+  /**
+   * Adds app activation time to a device. The new period starts from the current expiry when it is
+   * still in the future (device activation or any subscription on this MAC), otherwise from now.
+   * Every subscription on this MAC gets the same expiry so all screens agree.
+   */
+  async addActivation(macAddress: string, months: number, actor: string) {
+    if (!ACTIVATION_MONTHS.includes(months)) throw new BadRequestException('مدة التفعيل غير صحيحة');
+    const regex = this.macAddressRegex(macAddress);
+    if (!regex) throw new BadRequestException('صيغة الماك أدرس غير صحيحة');
+    const device = await this.deviceModel.findOne({ macAddress: { $regex: regex } }).exec();
+    if (!device) throw new NotFoundException('الجهاز غير موجود');
+    if (device.status === DeviceStatus.REVOKED) throw new BadRequestException('هذا الجهاز مسحوب الصلاحية');
+    if (device.lifetimeActivatedAt) throw new BadRequestException('هذا الجهاز مفعل مدى الحياة');
+
+    const normalized = this.normalizeMacAddress(macAddress);
+    const customers = await this.customerModel
+      .find({ 'subscriptions.macAddress': { $regex: regex } })
+      .select('subscriptions.macAddress subscriptions.appActive subscriptions.appExpiry')
+      .lean()
+      .exec();
+    const now = Date.now();
+    let base = device.activatedUntil ? new Date(device.activatedUntil).getTime() : 0;
+    for (const customer of customers as any[]) {
+      for (const sub of customer.subscriptions || []) {
+        if (this.normalizeMacAddress(sub.macAddress || '') !== normalized || sub.appActive === false || !sub.appExpiry) continue;
+        base = Math.max(base, new Date(sub.appExpiry).getTime());
+      }
+    }
+    const start = new Date(Math.max(base, now));
+    const expiry = new Date(start);
+    expiry.setMonth(expiry.getMonth() + months);
+
+    device.activatedUntil = expiry;
+    device.activatedBy = actor || null;
+    device.activatedAt = new Date();
+    await device.save();
+    await this.customerModel.updateMany(
+      { 'subscriptions.macAddress': { $regex: regex } },
+      { $set: { 'subscriptions.$[sub].appActive': true, 'subscriptions.$[sub].appExpiry': expiry } },
+      { arrayFilters: [{ 'sub.macAddress': { $regex: regex } }] },
+    ).exec();
+    return { success: true, macAddress: device.macAddress, activatedUntil: expiry.toISOString(), activatedBy: device.activatedBy };
   }
 
   async restore(macAddress: string) {

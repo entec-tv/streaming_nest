@@ -54,6 +54,17 @@ export class Device {
   /** Set when an admin activates the app on this device for life; null otherwise. */
   @Prop({ type: Date, default: null })
   lifetimeActivatedAt?: Date | null;
+
+  /** App activation expiry set by an admin from the devices page; null when never activated. */
+  @Prop({ type: Date, default: null })
+  activatedUntil?: Date | null;
+
+  /** Username of the admin who last added activation time to this device. */
+  @Prop({ type: String, default: null })
+  activatedBy?: string | null;
+
+  @Prop({ type: Date, default: null })
+  activatedAt?: Date | null;
 }
 
 export const DeviceSchema = SchemaFactory.createForClass(Device);

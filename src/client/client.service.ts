@@ -217,10 +217,13 @@ export class ClientService {
     const hasActiveLicense = activeSubscriptions.length > 0;
     const trialAccessAllowed = matchingSubscriptions.length === 0 && trial.isTrialActive;
     const lifetimeAccess = Boolean((trial as any).isLifetime);
-    const isAppActive = hasActiveLicense || trialAccessAllowed || lifetimeAccess;
+    const deviceActivatedUntil = (trial as any).activatedUntil ? new Date((trial as any).activatedUntil) : null;
+    const deviceActivationAccess = Boolean(deviceActivatedUntil && deviceActivatedUntil.getTime() > serverNow.getTime());
+    const isAppActive = hasActiveLicense || trialAccessAllowed || lifetimeAccess || deviceActivationAccess;
     const appExpiryValues = activeSubscriptions
       .map((subscription: any) => subscription.appExpiry ? new Date(subscription.appExpiry).toISOString() : null)
       .filter((value): value is string => Boolean(value));
+    if (deviceActivationAccess) appExpiryValues.push(deviceActivatedUntil!.toISOString());
     const playlistExpiryValues = playlistChecks
       .map((check) => check.expiresAt)
       .filter((value): value is string => Boolean(value));
