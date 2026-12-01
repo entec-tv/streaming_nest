@@ -10,11 +10,16 @@ export class CredentialRateLimitInterceptor implements NestInterceptor {
     const request = context.switchToHttp().getRequest();
     const response = context.switchToHttp().getResponse();
     const path = String(request.originalUrl || request.url || '').split('?')[0];
-    if (!/\/(client\/(auth|register-device|events\/session)|portal\/(login|playlists(?:\/.*)?|subscription\/.*))$/.test(path)) return next.handle();
+    if (!/\/(client\/(auth|register-device|events\/session)|portal\/(login|playlists(?:\/.*)?|subscription\/.*)|auth\/login)$/.test(path)) return next.handle();
     const rawMac = request.body?.macAddress ?? request.query?.macAddress;
     const mac = typeof rawMac === 'string' ? rawMac.toUpperCase().replace(/[^A-F0-9]/g, '') : '';
     const ipKey = `ip:${request.ip || request.socket?.remoteAddress || 'unknown'}`;
-    const identityKey = /^[A-F0-9]{12}$/.test(mac) ? `device:${createHash('sha256').update(mac).digest('hex')}` : null;
+    // Admin panel login: also throttle per username (10 failures / 15 min).
+    const rawUser = /\/auth\/login$/.test(path) ? request.body?.username : undefined;
+    const user = typeof rawUser === 'string' ? rawUser.trim().toLowerCase() : '';
+    const identityKey = /^[A-F0-9]{12}$/.test(mac)
+      ? `device:${createHash('sha256').update(mac).digest('hex')}`
+      : user ? `admin:${createHash('sha256').update(user).digest('hex')}` : null;
     const now = Date.now();
     for (const [key, entry] of this.counters) if (entry.until <= now) this.counters.delete(key);
     for (const [key, maximum] of [[ipKey, 500], [identityKey, 10]] as const) {

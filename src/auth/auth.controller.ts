@@ -4,13 +4,29 @@ import { JwtAuthGuard } from './jwt-auth.guard';
 import { RolesGuard } from './roles.guard';
 import { Roles } from './roles.decorator';
 import { AdminRole } from '../schemas/admin.schema';
+import { verifyTurnstile } from './turnstile';
+
+type CaptchaBody = { turnstileToken?: string };
+
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('login')
-  login(@Body() body: { username: string; password: string }) {
-    return this.authService.login(body.username, body.password);
+  async login(@Body() body: { username: string; password: string; remember?: boolean } & CaptchaBody, @Req() request: any) {
+    await verifyTurnstile(body.turnstileToken, request.ip);
+    return this.authService.login(body.username, body.password, body.remember === true);
+  }
+
+  @Post('forgot-password')
+  async forgotPassword(@Body() body: { username: string } & CaptchaBody, @Req() request: any) {
+    await verifyTurnstile(body.turnstileToken, request.ip);
+    return this.authService.requestPasswordReset(body.username);
+  }
+
+  @Post('reset-password')
+  resetPassword(@Body() body: { username: string; code: string; newPassword: string }) {
+    return this.authService.resetPassword(body.username, body.code, body.newPassword);
   }
 
   @Post('setup')
